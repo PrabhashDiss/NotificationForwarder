@@ -8,6 +8,9 @@ import com.itsazni.notificationforwarder.data.NotificationRepository
 import com.itsazni.notificationforwarder.network.WebhookClient
 import com.itsazni.notificationforwarder.settings.AuthMode
 import com.itsazni.notificationforwarder.settings.SettingsStore
+import com.itsazni.notificationforwarder.service.AppNotificationListenerService
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class QueueWorker(
     appContext: Context,
@@ -19,6 +22,12 @@ class QueueWorker(
     private val webhookClient = WebhookClient()
 
     override suspend fun doWork(): Result {
+        AppNotificationListenerService.reconnectIfDue(applicationContext)
+        return sendLock.withLock { sendPending() }
+    }
+
+    private suspend fun sendPending(): Result {
+        repository.cleanUp()
         val config = settings.readAll()
         if (!config.forwardingEnabled || config.webhookUrl.isBlank()) {
             return Result.success()
@@ -29,7 +38,6 @@ class QueueWorker(
             return Result.success()
         }
 
-        repository.markSending(items.map { it.id })
         val deviceId = Settings.Secure.getString(
             applicationContext.contentResolver,
             Settings.Secure.ANDROID_ID
@@ -38,8 +46,8 @@ class QueueWorker(
         val headers = buildHeaders(config.authMode, config.bearerToken, settings.parseHeaders())
         val queryParams = settings.parseQueryParams()
 
-        var shouldRetry = false
-        items.forEach { item ->
+        for (item in items) {
+            repository.markSending(listOf(item.id))
             val result = webhookClient.send(
                 url = config.webhookUrl,
                 method = config.webhookMethod,
@@ -55,17 +63,18 @@ class QueueWorker(
                 val attempt = item.attemptCount + 1
                 repository.markFailure(
                     id = item.id,
-                    attemptCount = if (result.isPermanentFailure) config.maxRetries else attempt,
-                    maxRetry = config.maxRetries,
+                    attemptCount = attempt,
+                    // The receiver may be off overnight, so keep trying for a day.
+                    failed = result.isPermanentFailure || System.currentTimeMillis() - item.createdAt > MAX_AGE_MS,
                     lastError = result.message
                 )
-                if (!result.isPermanentFailure) {
-                    shouldRetry = true
-                }
+                // The receiver is unreachable. The next notification or the periodic run tries again.
+                if (!result.isPermanentFailure) return Result.success()
             }
         }
 
-        return if (shouldRetry) Result.retry() else Result.success()
+        if (items.size == config.batchSize) WorkerScheduler.enqueueImmediate(applicationContext)
+        return Result.success()
     }
 
     private fun buildHeaders(
@@ -79,5 +88,10 @@ class QueueWorker(
         }
         finalHeaders.putAll(customHeaders)
         return finalHeaders
+    }
+
+    companion object {
+        private const val MAX_AGE_MS = 24 * 60 * 60 * 1000L
+        private val sendLock = Mutex()
     }
 }

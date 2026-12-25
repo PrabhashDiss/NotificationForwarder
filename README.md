@@ -8,7 +8,7 @@ Android app to listen for incoming notifications and forward them to a configura
 - Webhook forwarding with configurable URL, HTTP method, auth mode, custom headers, query params, and payload template
 - Compatible with Telegram Bot API, Discord webhooks, and any custom API
 - Queue system with Room (durable local storage)
-- Retry system with WorkManager (network constraints + backoff)
+- Retry system with WorkManager (network constraints + backoff, for up to 24 hours)
 - Background support
 - Auto queue scheduling after reboot (`BOOT_COMPLETED`)
 

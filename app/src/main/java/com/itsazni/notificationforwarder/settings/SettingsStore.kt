@@ -74,6 +74,15 @@ class SettingsStore(context: Context) {
         get() = prefs.getInt(KEY_BATCH_SIZE, 20)
         set(value) = prefs.edit { putInt(KEY_BATCH_SIZE, value.coerceIn(1, 100)) }
 
+    /** Post time of the newest notification handled, so a reconnect can pick up missed ones. */
+    var lastPostTime: Long
+        get() = prefs.getLong(KEY_LAST_POST_TIME, 0L)
+        set(value) = prefs.edit { putLong(KEY_LAST_POST_TIME, value) }
+
+    var lastRebindAt: Long
+        get() = prefs.getLong(KEY_LAST_REBIND_AT, 0L)
+        set(value) = prefs.edit { putLong(KEY_LAST_REBIND_AT, value) }
+
     fun readAll(): AppSettings {
         return AppSettings(
             webhookUrl = webhookUrl,
@@ -136,6 +145,8 @@ class SettingsStore(context: Context) {
         private const val KEY_PAYLOAD_TEMPLATE_RAW = "payload_template_raw"
         private const val KEY_MAX_RETRY = "max_retry"
         private const val KEY_BATCH_SIZE = "batch_size"
+        private const val KEY_LAST_POST_TIME = "last_post_time"
+        private const val KEY_LAST_REBIND_AT = "last_rebind_at"
 
         fun parsePackages(raw: String): Set<String> {
             return raw.split(',', '\n', ';')

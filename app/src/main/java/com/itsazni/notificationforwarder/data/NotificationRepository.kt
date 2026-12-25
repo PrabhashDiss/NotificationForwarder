@@ -51,8 +51,13 @@ class NotificationRepository(private val context: Context) {
         dao.markSent(id, System.currentTimeMillis())
     }
 
-    suspend fun markFailure(id: Long, attemptCount: Int, maxRetry: Int, lastError: String) {
-        val failed = attemptCount >= maxRetry
+    /** Recovers items left behind by a killed worker and forgets finished ones after a week. */
+    suspend fun cleanUp() {
+        dao.resetSending()
+        dao.deleteFinishedBefore(System.currentTimeMillis() - 7 * 24 * 60 * 60 * 1000L)
+    }
+
+    suspend fun markFailure(id: Long, attemptCount: Int, failed: Boolean, lastError: String) {
         val delayMillis = if (failed) 0L else calculateBackoff(attemptCount)
         dao.updateFailure(
             id = id,

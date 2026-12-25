@@ -68,6 +68,12 @@ interface QueueDao {
     @Query("SELECT * FROM notification_queue ORDER BY createdAt DESC LIMIT :limit")
     fun observeRecent(limit: Int): Flow<List<QueueItem>>
 
+    @Query("UPDATE notification_queue SET status = 'PENDING' WHERE status = 'SENDING'")
+    suspend fun resetSending()
+
+    @Query("DELETE FROM notification_queue WHERE status IN ('SENT', 'FAILED') AND updatedAt < :before")
+    suspend fun deleteFinishedBefore(before: Long)
+
     @Query("DELETE FROM notification_queue WHERE id = :id")
     suspend fun deleteById(id: Long)
 

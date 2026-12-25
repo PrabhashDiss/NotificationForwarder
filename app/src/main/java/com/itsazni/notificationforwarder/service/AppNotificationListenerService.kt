@@ -1,14 +1,18 @@
 package com.itsazni.notificationforwarder.service
 
 import android.app.Notification
+import android.content.ComponentName
+import android.content.Context
 import android.os.Build
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import com.itsazni.notificationforwarder.data.NotificationRepository
+import com.itsazni.notificationforwarder.settings.SettingsStore
 import com.itsazni.notificationforwarder.worker.WorkerScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class AppNotificationListenerService : NotificationListenerService() {
@@ -17,11 +21,37 @@ class AppNotificationListenerService : NotificationListenerService() {
     private data class RecentEvent(
         val contentHash: Int,
         val postedAt: Long,
+        val eventTime: Long,
         val seenAt: Long
     )
 
-    private val dedupLock = Any()
-    private val recentEvents = LinkedHashMap<String, RecentEvent>(MAX_RECENT_EVENTS, 0.75f, true)
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        instance = this
+        val settings = SettingsStore(applicationContext)
+        if (settings.lastPostTime == 0L) {
+            settings.lastPostTime = System.currentTimeMillis()
+            return
+        }
+        val since = settings.lastPostTime
+        runCatching { activeNotifications }.getOrNull().orEmpty()
+            .filter { it.postTime > since }
+            .sortedBy { it.postTime }
+            .forEach { onNotificationPosted(it) }
+    }
+
+    override fun onListenerDisconnected() {
+        instance = null
+        super.onListenerDisconnected()
+    }
+
+    override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+        super.onNotificationRemoved(sbn)
+        // A status such as a download is reported again only after it has gone away.
+        if (sbn != null && sbn.isOngoing) {
+            synchronized(dedupLock) { recentEvents.remove(buildStableKey(sbn)) }
+        }
+    }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         super.onNotificationPosted(sbn)
@@ -36,6 +66,11 @@ class AppNotificationListenerService : NotificationListenerService() {
         val text = extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
         val bigText = extras?.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString().orEmpty()
 
+        val settings = SettingsStore(applicationContext)
+        if (item.postTime > settings.lastPostTime) {
+            settings.lastPostTime = item.postTime
+        }
+
         if (shouldSkip(item, notification, title, text, bigText)) {
             return
         }
@@ -46,7 +81,7 @@ class AppNotificationListenerService : NotificationListenerService() {
                 packageName = item.packageName,
                 appName = resolveAppName(item.packageName),
                 title = title,
-                text = text,
+                text = if (bigText.length > text.length) bigText else text,
                 postedAt = item.postTime,
                 notificationKey = item.key
             )
@@ -84,7 +119,9 @@ class AppNotificationListenerService : NotificationListenerService() {
                 val sameContent = previous.contentHash == contentHash
                 val samePostTime = previous.postedAt == sbn.postTime
                 val burstUpdate = now - previous.seenAt <= DUPLICATE_WINDOW_MS
-                if (sameContent && (samePostTime || burstUpdate)) {
+                // Apps repost old notifications unchanged, for example when another chat gets a message.
+                val sameEvent = previous.eventTime == notification.`when`
+                if (sbn.isOngoing || (sameContent && (samePostTime || burstUpdate || sameEvent))) {
                     return true
                 }
             }
@@ -92,6 +129,7 @@ class AppNotificationListenerService : NotificationListenerService() {
             recentEvents[stableKey] = RecentEvent(
                 contentHash = contentHash,
                 postedAt = sbn.postTime,
+                eventTime = notification.`when`,
                 seenAt = now
             )
             trimRecentEvents()
@@ -127,5 +165,26 @@ class AppNotificationListenerService : NotificationListenerService() {
     companion object {
         private const val DUPLICATE_WINDOW_MS = 500L
         private const val MAX_RECENT_EVENTS = 512
+        private const val REBIND_INTERVAL_MS = 6 * 60 * 60 * 1000L
+
+        // Shared by all instances, because each reconnect creates a new one.
+        private val dedupLock = Any()
+        private val recentEvents = LinkedHashMap<String, RecentEvent>(MAX_RECENT_EVENTS, 0.75f, true)
+
+        @Volatile
+        private var instance: AppNotificationListenerService? = null
+
+        /** Android can silently stop delivering notifications to a long-running listener, so reconnect now and then. */
+        suspend fun reconnectIfDue(context: Context) {
+            val settings = SettingsStore(context)
+            val now = System.currentTimeMillis()
+            if (instance != null && now - settings.lastRebindAt < REBIND_INTERVAL_MS) return
+            settings.lastRebindAt = now
+            runCatching { instance?.requestUnbind() }
+            delay(1_000)
+            runCatching {
+                requestRebind(ComponentName(context, AppNotificationListenerService::class.java))
+            }
+        }
     }
 }
