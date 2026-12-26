@@ -3,10 +3,14 @@ package com.itsazni.notificationforwarder.service
 import android.app.Notification
 import android.content.ComponentName
 import android.content.Context
+import android.media.AudioManager
 import android.os.Build
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import android.util.Log
 import com.itsazni.notificationforwarder.data.NotificationRepository
+import com.itsazni.notificationforwarder.settings.NotificationRule
+import com.itsazni.notificationforwarder.settings.NotificationRule.Action
 import com.itsazni.notificationforwarder.settings.SettingsStore
 import com.itsazni.notificationforwarder.worker.WorkerScheduler
 import kotlinx.coroutines.CoroutineScope
@@ -71,21 +75,61 @@ class AppNotificationListenerService : NotificationListenerService() {
             settings.lastPostTime = item.postTime
         }
 
-        if (shouldSkip(item, notification, title, text, bigText)) {
-            return
-        }
+        if (notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
+        // A repost must still be dismissed even if it would duplicate a queued event.
+        val duplicate = isDuplicate(item, notification, title, text, bigText)
 
         serviceScope.launch {
-            val repository = NotificationRepository(applicationContext)
-            repository.enqueue(
+            // An outgoing call's alert can appear just before the call starts, an incoming one while it still rings.
+            if (notification.category == Notification.CATEGORY_CALL) {
+                delay(CALL_START_MS)
+            }
+            val inCall = getSystemService(AudioManager::class.java).mode == AudioManager.MODE_IN_CALL
+            if (!settings.forwardingEnabled) return@launch
+            val appName = resolveAppName(item.packageName)
+            val body = if (bigText.length > text.length) bigText else text
+            val fields = mapOf(
+                NotificationRule.PACKAGE to item.packageName,
+                NotificationRule.APP to appName,
+                NotificationRule.TITLE to title,
+                NotificationRule.TEXT to body,
+                NotificationRule.IN_CALL to inCall.toString()
+            )
+            val action = try {
+                NotificationRule.actionFor(settings.rulesRaw, fields)
+            } catch (_: IllegalArgumentException) {
+                Log.e("NotificationForwarder", "Invalid rules. Fix them in Filter before forwarding.")
+                return@launch
+            }
+            when (action) {
+                Action.IGNORE -> return@launch
+                Action.DISMISS -> {
+                    dismissIfCurrent(item)
+                    return@launch
+                }
+                Action.FORWARD -> if (duplicate) return@launch
+            }
+            NotificationRepository(applicationContext).enqueue(
                 packageName = item.packageName,
-                appName = resolveAppName(item.packageName),
+                appName = appName,
                 title = title,
-                text = if (bigText.length > text.length) bigText else text,
+                text = body,
                 postedAt = item.postTime,
                 notificationKey = item.key
             )
             WorkerScheduler.enqueueImmediate(applicationContext)
+        }
+    }
+
+    private fun dismissIfCurrent(item: StatusBarNotification) {
+        try {
+            // A newer alert may have reused the key while this callback was waiting.
+            val current = getActiveNotifications(arrayOf(item.key))?.singleOrNull() ?: return
+            if (current.postTime == item.postTime && current.isClearable && !current.isOngoing) {
+                cancelNotification(current.key)
+            }
+        } catch (e: SecurityException) {
+            Log.w("NotificationForwarder", "Notification access lost before dismissal")
         }
     }
 
@@ -97,18 +141,13 @@ class AppNotificationListenerService : NotificationListenerService() {
         }.getOrDefault(pkg)
     }
 
-    private fun shouldSkip(
+    private fun isDuplicate(
         sbn: StatusBarNotification,
         notification: Notification,
         title: String,
         text: String,
         bigText: String
     ): Boolean {
-        val isGroupSummary = (notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0
-        if (isGroupSummary) {
-            return true
-        }
-
         val stableKey = buildStableKey(sbn)
         val contentHash = listOf(title, text, bigText).joinToString("\u001f").hashCode()
         val now = System.currentTimeMillis()
@@ -164,6 +203,7 @@ class AppNotificationListenerService : NotificationListenerService() {
 
     companion object {
         private const val DUPLICATE_WINDOW_MS = 500L
+        private const val CALL_START_MS = 1_000L
         private const val MAX_RECENT_EVENTS = 512
         private const val REBIND_INTERVAL_MS = 6 * 60 * 60 * 1000L
 
