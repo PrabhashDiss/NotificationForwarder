@@ -66,7 +66,7 @@ import com.itsazni.notificationforwarder.data.QueueStatus
 import com.itsazni.notificationforwarder.network.WebhookClient
 import com.itsazni.notificationforwarder.settings.AppSettings
 import com.itsazni.notificationforwarder.settings.AuthMode
-import com.itsazni.notificationforwarder.settings.FilterMode
+import com.itsazni.notificationforwarder.settings.NotificationRule
 import com.itsazni.notificationforwarder.settings.SettingsStore
 import com.itsazni.notificationforwarder.ui.theme.AppTheme
 import com.itsazni.notificationforwarder.worker.WorkerScheduler
@@ -85,8 +85,7 @@ private data class UiSettings(
     val webhookUrl: String,
     val webhookMethod: String,
     val forwardingEnabled: Boolean,
-    val filterMode: FilterMode,
-    val filterPackagesRaw: String,
+    val rulesRaw: String,
     val authMode: AuthMode,
     val bearerToken: String,
     val customHeadersRaw: String,
@@ -101,8 +100,7 @@ private fun AppSettings.toUiSettings(): UiSettings {
         webhookUrl = webhookUrl,
         webhookMethod = webhookMethod,
         forwardingEnabled = forwardingEnabled,
-        filterMode = filterMode,
-        filterPackagesRaw = filterPackages.joinToString("\n"),
+        rulesRaw = rulesRaw,
         authMode = authMode,
         bearerToken = bearerToken,
         customHeadersRaw = customHeadersRaw,
@@ -218,8 +216,15 @@ private fun MainScreen(settingsStore: SettingsStore) {
                 uiSettings = uiSettings,
                 onSettingsChange = { uiSettings = it },
                 onSave = {
-                    saveSettings(settingsStore, uiSettings)
-                    scope.launch { snackbarHostState.showSnackbar("Filter & retry settings saved") }
+                    val message = try {
+                        NotificationRule.parseAll(uiSettings.rulesRaw)
+                        settingsStore.rulesRaw = uiSettings.rulesRaw
+                        saveSettings(settingsStore, uiSettings)
+                        "Filter & retry settings saved"
+                    } catch (e: IllegalArgumentException) {
+                        e.message.orEmpty()
+                    }
+                    scope.launch { snackbarHostState.showSnackbar(message) }
                 }
             )
 
@@ -376,7 +381,7 @@ private fun WebhookScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("Enable forwarding")
+                        Text("Enable rules and forwarding")
                         Switch(
                             checked = uiSettings.forwardingEnabled,
                             onCheckedChange = { onSettingsChange(uiSettings.copy(forwardingEnabled = it)) }
@@ -476,22 +481,23 @@ private fun FilterScreen(
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Filter & Retry", fontWeight = FontWeight.SemiBold)
 
-                    DropdownSelector(
-                        label = "Filter mode",
-                        value = uiSettings.filterMode.name,
-                        options = FilterMode.entries.map { it.name },
-                        onSelected = {
-                            onSettingsChange(uiSettings.copy(filterMode = FilterMode.valueOf(it)))
-                        }
-                    )
-
                     OutlinedTextField(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(120.dp),
-                        value = uiSettings.filterPackagesRaw,
-                        onValueChange = { onSettingsChange(uiSettings.copy(filterPackagesRaw = it)) },
-                        label = { Text("Packages list (comma/newline)") }
+                        modifier = Modifier.fillMaxWidth(),
+                        value = uiSettings.rulesRaw,
+                        onValueChange = { onSettingsChange(uiSettings.copy(rulesRaw = it)) },
+                        label = { Text("Notification rules (one per line)") },
+                        supportingText = {
+                            Text(
+                                "First match wins. Unmatched notifications are forwarded.\n" +
+                                    "forward: package=com.example.app; title=Alert*\n" +
+                                    "dismiss: package=com.example.app; title=Offer*\n" +
+                                    "ignore: package=com.example.app\n" +
+                                    "Ignore keeps the alert on your phone. Dismiss removes it if clearable. " +
+                                    "Both stop forwarding. Rules without an action ignore.\n" +
+                                    "Fields: ${NotificationRule.FIELDS.joinToString()}. All must match. * matches anything.\n" +
+                                    "package!= excludes an exact package from this rule."
+                            )
+                        }
                     )
 
                     OutlinedTextField(
@@ -676,8 +682,6 @@ private fun saveSettings(settingsStore: SettingsStore, uiSettings: UiSettings) {
     settingsStore.webhookUrl = uiSettings.webhookUrl
     settingsStore.webhookMethod = uiSettings.webhookMethod
     settingsStore.forwardingEnabled = uiSettings.forwardingEnabled
-    settingsStore.filterMode = uiSettings.filterMode
-    settingsStore.filterPackages = SettingsStore.parsePackages(uiSettings.filterPackagesRaw)
     settingsStore.authMode = uiSettings.authMode
     settingsStore.bearerToken = uiSettings.bearerToken
     settingsStore.customHeadersRaw = uiSettings.customHeadersRaw
