@@ -1,6 +1,7 @@
 package com.itsazni.notificationforwarder.data
 
 import android.content.Context
+import com.itsazni.notificationforwarder.settings.BlockRule
 import com.itsazni.notificationforwarder.settings.FilterMode
 import com.itsazni.notificationforwarder.settings.SettingsStore
 
@@ -14,13 +15,25 @@ class NotificationRepository(private val context: Context) {
         title: String,
         text: String,
         postedAt: Long,
-        notificationKey: String
+        notificationKey: String,
+        inCall: Boolean
     ) {
         if (!settingsStore.forwardingEnabled) {
             return
         }
 
         if (!allowPackage(packageName)) {
+            return
+        }
+
+        val fields = mapOf(
+            BlockRule.PACKAGE to packageName,
+            BlockRule.APP to appName,
+            BlockRule.TITLE to title,
+            BlockRule.TEXT to text,
+            BlockRule.IN_CALL to inCall.toString()
+        )
+        if (BlockRule.parseAll(settingsStore.blockRulesRaw).any { it.matches(fields) }) {
             return
         }
 

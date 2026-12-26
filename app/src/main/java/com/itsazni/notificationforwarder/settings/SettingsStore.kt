@@ -13,6 +13,7 @@ data class AppSettings(
     val forwardingEnabled: Boolean,
     val filterMode: FilterMode,
     val filterPackages: Set<String>,
+    val blockRulesRaw: String,
     val authMode: AuthMode,
     val bearerToken: String,
     val customHeadersRaw: String,
@@ -41,6 +42,10 @@ class SettingsStore(context: Context) {
     var filterPackages: Set<String>
         get() = parsePackages(prefs.getString(KEY_FILTER_PACKAGES, "") ?: "")
         set(value) = prefs.edit { putString(KEY_FILTER_PACKAGES, value.joinToString(",")) }
+
+    var blockRulesRaw: String
+        get() = prefs.getString(KEY_BLOCK_RULES_RAW, "") ?: ""
+        set(value) = prefs.edit { putString(KEY_BLOCK_RULES_RAW, value) }
 
     var authMode: AuthMode
         get() = AuthMode.valueOf(prefs.getString(KEY_AUTH_MODE, AuthMode.NONE.name)!!)
@@ -90,6 +95,7 @@ class SettingsStore(context: Context) {
             forwardingEnabled = forwardingEnabled,
             filterMode = filterMode,
             filterPackages = filterPackages,
+            blockRulesRaw = blockRulesRaw,
             authMode = authMode,
             bearerToken = bearerToken,
             customHeadersRaw = customHeadersRaw,
@@ -137,6 +143,7 @@ class SettingsStore(context: Context) {
         private const val KEY_FORWARDING_ENABLED = "forwarding_enabled"
         private const val KEY_FILTER_MODE = "filter_mode"
         private const val KEY_FILTER_PACKAGES = "filter_packages"
+        private const val KEY_BLOCK_RULES_RAW = "block_rules_raw"
         private const val KEY_AUTH_MODE = "auth_mode"
         private const val KEY_BEARER_TOKEN = "bearer_token"
         private const val KEY_CUSTOM_HEADERS_RAW = "custom_headers_raw"

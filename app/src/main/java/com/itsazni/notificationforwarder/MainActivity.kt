@@ -66,6 +66,7 @@ import com.itsazni.notificationforwarder.data.QueueStatus
 import com.itsazni.notificationforwarder.network.WebhookClient
 import com.itsazni.notificationforwarder.settings.AppSettings
 import com.itsazni.notificationforwarder.settings.AuthMode
+import com.itsazni.notificationforwarder.settings.BlockRule
 import com.itsazni.notificationforwarder.settings.FilterMode
 import com.itsazni.notificationforwarder.settings.SettingsStore
 import com.itsazni.notificationforwarder.ui.theme.AppTheme
@@ -87,6 +88,7 @@ private data class UiSettings(
     val forwardingEnabled: Boolean,
     val filterMode: FilterMode,
     val filterPackagesRaw: String,
+    val blockRulesRaw: String,
     val authMode: AuthMode,
     val bearerToken: String,
     val customHeadersRaw: String,
@@ -103,6 +105,7 @@ private fun AppSettings.toUiSettings(): UiSettings {
         forwardingEnabled = forwardingEnabled,
         filterMode = filterMode,
         filterPackagesRaw = filterPackages.joinToString("\n"),
+        blockRulesRaw = blockRulesRaw,
         authMode = authMode,
         bearerToken = bearerToken,
         customHeadersRaw = customHeadersRaw,
@@ -218,8 +221,15 @@ private fun MainScreen(settingsStore: SettingsStore) {
                 uiSettings = uiSettings,
                 onSettingsChange = { uiSettings = it },
                 onSave = {
-                    saveSettings(settingsStore, uiSettings)
-                    scope.launch { snackbarHostState.showSnackbar("Filter & retry settings saved") }
+                    val message = try {
+                        BlockRule.parseAll(uiSettings.blockRulesRaw)
+                        settingsStore.blockRulesRaw = uiSettings.blockRulesRaw
+                        saveSettings(settingsStore, uiSettings)
+                        "Filter & retry settings saved"
+                    } catch (e: IllegalArgumentException) {
+                        e.message.orEmpty()
+                    }
+                    scope.launch { snackbarHostState.showSnackbar(message) }
                 }
             )
 
@@ -492,6 +502,19 @@ private fun FilterScreen(
                         value = uiSettings.filterPackagesRaw,
                         onValueChange = { onSettingsChange(uiSettings.copy(filterPackagesRaw = it)) },
                         label = { Text("Packages list (comma/newline)") }
+                    )
+
+                    OutlinedTextField(
+                        modifier = Modifier.fillMaxWidth(),
+                        value = uiSettings.blockRulesRaw,
+                        onValueChange = { onSettingsChange(uiSettings.copy(blockRulesRaw = it)) },
+                        label = { Text("Block rules (one per line)") },
+                        supportingText = {
+                            Text(
+                                "Example: package=android; title=Wireless debugging*\n" +
+                                    "Fields: ${BlockRule.FIELDS.joinToString()}. All must match. * matches anything."
+                            )
+                        }
                     )
 
                     OutlinedTextField(
