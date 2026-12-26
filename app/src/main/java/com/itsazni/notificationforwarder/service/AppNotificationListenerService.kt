@@ -3,6 +3,7 @@ package com.itsazni.notificationforwarder.service
 import android.app.Notification
 import android.content.ComponentName
 import android.content.Context
+import android.media.AudioManager
 import android.os.Build
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -76,6 +77,11 @@ class AppNotificationListenerService : NotificationListenerService() {
         }
 
         serviceScope.launch {
+            // An outgoing call's alert can appear just before the call starts, an incoming one while it still rings.
+            if (notification.category == Notification.CATEGORY_CALL) {
+                delay(CALL_START_MS)
+            }
+            val inCall = getSystemService(AudioManager::class.java).mode == AudioManager.MODE_IN_CALL
             val repository = NotificationRepository(applicationContext)
             repository.enqueue(
                 packageName = item.packageName,
@@ -83,7 +89,8 @@ class AppNotificationListenerService : NotificationListenerService() {
                 title = title,
                 text = if (bigText.length > text.length) bigText else text,
                 postedAt = item.postTime,
-                notificationKey = item.key
+                notificationKey = item.key,
+                inCall = inCall
             )
             WorkerScheduler.enqueueImmediate(applicationContext)
         }
@@ -164,6 +171,7 @@ class AppNotificationListenerService : NotificationListenerService() {
 
     companion object {
         private const val DUPLICATE_WINDOW_MS = 500L
+        private const val CALL_START_MS = 1_000L
         private const val MAX_RECENT_EVENTS = 512
         private const val REBIND_INTERVAL_MS = 6 * 60 * 60 * 1000L
 
