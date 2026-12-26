@@ -4,15 +4,13 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
 
-enum class FilterMode { ALL_APPS, WHITELIST, BLACKLIST }
 enum class AuthMode { NONE, BEARER, CUSTOM }
 
 data class AppSettings(
     val webhookUrl: String,
     val webhookMethod: String,
     val forwardingEnabled: Boolean,
-    val filterMode: FilterMode,
-    val filterPackages: Set<String>,
+    val rulesRaw: String,
     val authMode: AuthMode,
     val bearerToken: String,
     val customHeadersRaw: String,
@@ -34,13 +32,9 @@ class SettingsStore(context: Context) {
         get() = prefs.getBoolean(KEY_FORWARDING_ENABLED, true)
         set(value) = prefs.edit { putBoolean(KEY_FORWARDING_ENABLED, value) }
 
-    var filterMode: FilterMode
-        get() = FilterMode.valueOf(prefs.getString(KEY_FILTER_MODE, FilterMode.ALL_APPS.name)!!)
-        set(value) = prefs.edit { putString(KEY_FILTER_MODE, value.name) }
-
-    var filterPackages: Set<String>
-        get() = parsePackages(prefs.getString(KEY_FILTER_PACKAGES, "") ?: "")
-        set(value) = prefs.edit { putString(KEY_FILTER_PACKAGES, value.joinToString(",")) }
+    var rulesRaw: String
+        get() = prefs.getString(KEY_BLOCK_RULES_RAW, "") ?: ""
+        set(value) = prefs.edit { putString(KEY_BLOCK_RULES_RAW, value) }
 
     var authMode: AuthMode
         get() = AuthMode.valueOf(prefs.getString(KEY_AUTH_MODE, AuthMode.NONE.name)!!)
@@ -88,8 +82,7 @@ class SettingsStore(context: Context) {
             webhookUrl = webhookUrl,
             webhookMethod = webhookMethod,
             forwardingEnabled = forwardingEnabled,
-            filterMode = filterMode,
-            filterPackages = filterPackages,
+            rulesRaw = rulesRaw,
             authMode = authMode,
             bearerToken = bearerToken,
             customHeadersRaw = customHeadersRaw,
@@ -135,8 +128,7 @@ class SettingsStore(context: Context) {
     companion object {
         private const val KEY_WEBHOOK_URL = "webhook_url"
         private const val KEY_FORWARDING_ENABLED = "forwarding_enabled"
-        private const val KEY_FILTER_MODE = "filter_mode"
-        private const val KEY_FILTER_PACKAGES = "filter_packages"
+        private const val KEY_BLOCK_RULES_RAW = "block_rules_raw"
         private const val KEY_AUTH_MODE = "auth_mode"
         private const val KEY_BEARER_TOKEN = "bearer_token"
         private const val KEY_CUSTOM_HEADERS_RAW = "custom_headers_raw"
@@ -147,12 +139,5 @@ class SettingsStore(context: Context) {
         private const val KEY_BATCH_SIZE = "batch_size"
         private const val KEY_LAST_POST_TIME = "last_post_time"
         private const val KEY_LAST_REBIND_AT = "last_rebind_at"
-
-        fun parsePackages(raw: String): Set<String> {
-            return raw.split(',', '\n', ';')
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
-                .toSet()
-        }
     }
 }
