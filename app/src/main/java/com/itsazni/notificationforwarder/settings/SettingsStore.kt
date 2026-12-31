@@ -4,15 +4,12 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
 
-enum class FilterMode { ALL_APPS, WHITELIST, BLACKLIST }
 enum class AuthMode { NONE, BEARER, CUSTOM }
 
 data class AppSettings(
     val webhookUrl: String,
     val webhookMethod: String,
     val forwardingEnabled: Boolean,
-    val filterMode: FilterMode,
-    val filterPackages: Set<String>,
     val blockRulesRaw: String,
     val authMode: AuthMode,
     val bearerToken: String,
@@ -34,14 +31,6 @@ class SettingsStore(context: Context) {
     var forwardingEnabled: Boolean
         get() = prefs.getBoolean(KEY_FORWARDING_ENABLED, true)
         set(value) = prefs.edit { putBoolean(KEY_FORWARDING_ENABLED, value) }
-
-    var filterMode: FilterMode
-        get() = FilterMode.valueOf(prefs.getString(KEY_FILTER_MODE, FilterMode.ALL_APPS.name)!!)
-        set(value) = prefs.edit { putString(KEY_FILTER_MODE, value.name) }
-
-    var filterPackages: Set<String>
-        get() = parsePackages(prefs.getString(KEY_FILTER_PACKAGES, "") ?: "")
-        set(value) = prefs.edit { putString(KEY_FILTER_PACKAGES, value.joinToString(",")) }
 
     var blockRulesRaw: String
         get() = prefs.getString(KEY_BLOCK_RULES_RAW, "") ?: ""
@@ -88,13 +77,35 @@ class SettingsStore(context: Context) {
         get() = prefs.getLong(KEY_LAST_REBIND_AT, 0L)
         set(value) = prefs.edit { putLong(KEY_LAST_REBIND_AT, value) }
 
+    fun migratePackageFilter() {
+        val mode = prefs.getString(KEY_FILTER_MODE, null) ?: return
+        val packages = prefs.getString(KEY_FILTER_PACKAGES, "").orEmpty()
+            .split(',', '\n', ';')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && '*' !in it }
+            .distinct()
+        val rules = when (mode) {
+            "BLACKLIST" -> packages.map { "package=$it" }
+            // One rule: block only if the package differs from every allowed package.
+            "WHITELIST" -> listOf(packages.joinToString("; ") { "package!=$it" }.ifEmpty { "package=*" })
+            else -> emptyList()
+        }
+        prefs.edit {
+            if (rules.isNotEmpty()) {
+                val existing = blockRulesRaw.lines()
+                val added = rules - existing.map { it.trim() }.toSet()
+                putString(KEY_BLOCK_RULES_RAW, (existing + added).joinToString("\n").trim())
+            }
+            remove(KEY_FILTER_MODE)
+            remove(KEY_FILTER_PACKAGES)
+        }
+    }
+
     fun readAll(): AppSettings {
         return AppSettings(
             webhookUrl = webhookUrl,
             webhookMethod = webhookMethod,
             forwardingEnabled = forwardingEnabled,
-            filterMode = filterMode,
-            filterPackages = filterPackages,
             blockRulesRaw = blockRulesRaw,
             authMode = authMode,
             bearerToken = bearerToken,
@@ -154,12 +165,5 @@ class SettingsStore(context: Context) {
         private const val KEY_BATCH_SIZE = "batch_size"
         private const val KEY_LAST_POST_TIME = "last_post_time"
         private const val KEY_LAST_REBIND_AT = "last_rebind_at"
-
-        fun parsePackages(raw: String): Set<String> {
-            return raw.split(',', '\n', ';')
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
-                .toSet()
-        }
     }
 }

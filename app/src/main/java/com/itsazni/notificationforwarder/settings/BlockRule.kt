@@ -4,9 +4,13 @@ package com.itsazni.notificationforwarder.settings
  * One line of the block rules, such as `package=android; title=Wireless debugging*`.
  * A notification is blocked when every condition on the line matches.
  */
-class BlockRule private constructor(private val conditions: Map<String, Regex>) {
+class BlockRule private constructor(private val conditions: List<Condition>) {
+    private data class Condition(val field: String, val pattern: Regex, val negated: Boolean)
+
     fun matches(fields: Map<String, String>): Boolean {
-        return conditions.all { (field, pattern) -> pattern.matches(fields.getValue(field).trim()) }
+        return conditions.all { (field, pattern, negated) ->
+            pattern.matches(fields.getValue(field).trim()) != negated
+        }
     }
 
     companion object {
@@ -23,10 +27,14 @@ class BlockRule private constructor(private val conditions: Map<String, Regex>) 
         }
 
         private fun parse(line: String): BlockRule {
-            val conditions = line.split(';').associate { condition ->
-                val field = condition.substringBefore('=').trim().lowercase()
+            val conditions = line.split(';').map { condition ->
+                val key = condition.substringBefore('=').trim().lowercase()
+                val negated = key == "package!"
+                val field = if (negated) PACKAGE else key
                 require('=' in condition && field in FIELDS) { "Invalid block rule: $line" }
-                field to toPattern(condition.substringAfter('=').trim())
+                val value = condition.substringAfter('=').trim()
+                val pattern = if (negated) Regex.fromLiteral(value) else toPattern(value)
+                Condition(field, pattern, negated)
             }
             return BlockRule(conditions)
         }

@@ -67,7 +67,6 @@ import com.itsazni.notificationforwarder.network.WebhookClient
 import com.itsazni.notificationforwarder.settings.AppSettings
 import com.itsazni.notificationforwarder.settings.AuthMode
 import com.itsazni.notificationforwarder.settings.BlockRule
-import com.itsazni.notificationforwarder.settings.FilterMode
 import com.itsazni.notificationforwarder.settings.SettingsStore
 import com.itsazni.notificationforwarder.ui.theme.AppTheme
 import com.itsazni.notificationforwarder.worker.WorkerScheduler
@@ -86,8 +85,6 @@ private data class UiSettings(
     val webhookUrl: String,
     val webhookMethod: String,
     val forwardingEnabled: Boolean,
-    val filterMode: FilterMode,
-    val filterPackagesRaw: String,
     val blockRulesRaw: String,
     val authMode: AuthMode,
     val bearerToken: String,
@@ -103,8 +100,6 @@ private fun AppSettings.toUiSettings(): UiSettings {
         webhookUrl = webhookUrl,
         webhookMethod = webhookMethod,
         forwardingEnabled = forwardingEnabled,
-        filterMode = filterMode,
-        filterPackagesRaw = filterPackages.joinToString("\n"),
         blockRulesRaw = blockRulesRaw,
         authMode = authMode,
         bearerToken = bearerToken,
@@ -486,24 +481,6 @@ private fun FilterScreen(
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Filter & Retry", fontWeight = FontWeight.SemiBold)
 
-                    DropdownSelector(
-                        label = "Filter mode",
-                        value = uiSettings.filterMode.name,
-                        options = FilterMode.entries.map { it.name },
-                        onSelected = {
-                            onSettingsChange(uiSettings.copy(filterMode = FilterMode.valueOf(it)))
-                        }
-                    )
-
-                    OutlinedTextField(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(120.dp),
-                        value = uiSettings.filterPackagesRaw,
-                        onValueChange = { onSettingsChange(uiSettings.copy(filterPackagesRaw = it)) },
-                        label = { Text("Packages list (comma/newline)") }
-                    )
-
                     OutlinedTextField(
                         modifier = Modifier.fillMaxWidth(),
                         value = uiSettings.blockRulesRaw,
@@ -511,8 +488,10 @@ private fun FilterScreen(
                         label = { Text("Block rules (one per line)") },
                         supportingText = {
                             Text(
-                                "Example: package=android; title=Wireless debugging*\n" +
-                                    "Fields: ${BlockRule.FIELDS.joinToString()}. All must match. * matches anything."
+                                "Whole app: package=com.example.app\n" +
+                                    "Specific alert: package=android; title=Wireless debugging*\n" +
+                                    "Fields: ${BlockRule.FIELDS.joinToString()}. All must match. * matches anything.\n" +
+                                    "package!= excludes an exact package from this rule."
                             )
                         }
                     )
@@ -699,8 +678,6 @@ private fun saveSettings(settingsStore: SettingsStore, uiSettings: UiSettings) {
     settingsStore.webhookUrl = uiSettings.webhookUrl
     settingsStore.webhookMethod = uiSettings.webhookMethod
     settingsStore.forwardingEnabled = uiSettings.forwardingEnabled
-    settingsStore.filterMode = uiSettings.filterMode
-    settingsStore.filterPackages = SettingsStore.parsePackages(uiSettings.filterPackagesRaw)
     settingsStore.authMode = uiSettings.authMode
     settingsStore.bearerToken = uiSettings.bearerToken
     settingsStore.customHeadersRaw = uiSettings.customHeadersRaw
