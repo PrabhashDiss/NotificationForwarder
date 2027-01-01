@@ -1,6 +1,7 @@
 package com.itsazni.notificationforwarder.service
 
 import android.app.Notification
+import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
 import android.media.AudioManager
@@ -38,10 +39,11 @@ class AppNotificationListenerService : NotificationListenerService() {
             return
         }
         val since = settings.lastPostTime
+        val rankingMap = runCatching { currentRanking }.getOrNull()
         runCatching { activeNotifications }.getOrNull().orEmpty()
             .filter { it.postTime > since }
             .sortedBy { it.postTime }
-            .forEach { onNotificationPosted(it) }
+            .forEach { handleNotification(it, rankingMap) }
     }
 
     override fun onListenerDisconnected() {
@@ -57,9 +59,12 @@ class AppNotificationListenerService : NotificationListenerService() {
         }
     }
 
-    override fun onNotificationPosted(sbn: StatusBarNotification?) {
-        super.onNotificationPosted(sbn)
+    override fun onNotificationPosted(sbn: StatusBarNotification?, rankingMap: RankingMap?) {
         val item = sbn ?: return
+        handleNotification(item, rankingMap)
+    }
+
+    private fun handleNotification(item: StatusBarNotification, rankingMap: RankingMap?) {
         if (item.packageName == packageName) {
             return
         }
@@ -88,12 +93,20 @@ class AppNotificationListenerService : NotificationListenerService() {
             if (!settings.forwardingEnabled) return@launch
             val appName = resolveAppName(item.packageName)
             val body = if (bigText.length > text.length) bigText else text
+            val ranking = Ranking()
+            val hasRanking = rankingMap?.getRanking(item.key, ranking) == true
+            val importance = if (hasRanking) importanceName(ranking.importance) else ""
             val fields = mapOf(
                 NotificationRule.PACKAGE to item.packageName,
                 NotificationRule.APP to appName,
                 NotificationRule.TITLE to title,
                 NotificationRule.TEXT to body,
-                NotificationRule.IN_CALL to inCall.toString()
+                NotificationRule.IN_CALL to inCall.toString(),
+                NotificationRule.ONGOING to item.isOngoing.toString(),
+                NotificationRule.CLEARABLE to item.isClearable.toString(),
+                NotificationRule.CATEGORY to notification.category.orEmpty(),
+                NotificationRule.CHANNEL to notification.channelId.orEmpty(),
+                NotificationRule.IMPORTANCE to importance
             )
             val action = try {
                 NotificationRule.actionFor(settings.rulesRaw, fields)
@@ -130,6 +143,18 @@ class AppNotificationListenerService : NotificationListenerService() {
             }
         } catch (e: SecurityException) {
             Log.w("NotificationForwarder", "Notification access lost before dismissal")
+        }
+    }
+
+    private fun importanceName(importance: Int): String {
+        return when (importance) {
+            NotificationManager.IMPORTANCE_NONE -> "none"
+            NotificationManager.IMPORTANCE_MIN -> "min"
+            NotificationManager.IMPORTANCE_LOW -> "low"
+            NotificationManager.IMPORTANCE_DEFAULT -> "default"
+            NotificationManager.IMPORTANCE_HIGH -> "high"
+            NotificationManager.IMPORTANCE_MAX -> "max"
+            else -> ""
         }
     }
 

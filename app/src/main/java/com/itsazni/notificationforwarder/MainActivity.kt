@@ -495,6 +495,7 @@ private fun FilterScreen(
                                     "Ignore keeps the alert on your phone. Dismiss removes it if clearable. " +
                                     "Both stop forwarding. Each rule needs an action.\n" +
                                     "Fields: ${NotificationRule.FIELDS.joinToString()}. All must match. * matches anything.\n" +
+                                    "importance: none, min, low, default, high, max. Booleans: true, false.\n" +
                                     "package!= excludes an exact package from this rule."
                             )
                         }

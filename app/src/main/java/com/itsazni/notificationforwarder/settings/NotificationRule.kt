@@ -7,7 +7,7 @@ class NotificationRule private constructor(val action: Action, private val condi
 
     private fun matches(fields: Map<String, String>): Boolean {
         return conditions.all { (field, pattern, negated) ->
-            pattern.matches(fields.getValue(field).trim()) != negated
+            pattern.matches(fields[field].orEmpty().trim()) != negated
         }
     }
 
@@ -17,7 +17,23 @@ class NotificationRule private constructor(val action: Action, private val condi
         const val TITLE = "title"
         const val TEXT = "text"
         const val IN_CALL = "in_call"
-        val FIELDS = listOf(PACKAGE, APP, TITLE, TEXT, IN_CALL)
+        const val ONGOING = "ongoing"
+        const val CLEARABLE = "clearable"
+        const val CATEGORY = "category"
+        const val CHANNEL = "channel"
+        const val IMPORTANCE = "importance"
+        val FIELDS = listOf(
+            PACKAGE,
+            APP,
+            TITLE,
+            TEXT,
+            IN_CALL,
+            ONGOING,
+            CLEARABLE,
+            CATEGORY,
+            CHANNEL,
+            IMPORTANCE
+        )
 
         fun actionFor(raw: String, fields: Map<String, String>): Action {
             return parseAll(raw).firstOrNull { it.matches(fields) }?.action ?: Action.FORWARD
